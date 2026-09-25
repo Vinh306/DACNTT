@@ -18,7 +18,6 @@ if sys.stdout and hasattr(sys.stdout, 'reconfigure'):
         pass
 
 def get_log_path(opt):
-    """Đường dẫn file log: checkpoints_dir/name/train_log.txt"""
     return os.path.join(opt.checkpoints_dir, opt.name, 'train_log.txt')
 
 
@@ -34,7 +33,6 @@ def init_log_file(opt):
 
 
 def log_epoch(log_path, epoch, train_loss, train_acc, val_loss, val_acc, lr, elapsed):
-    """Ghi thêm một dòng thông số của epoch vào file log."""
     with open(log_path, 'a', encoding='utf-8') as f:
         f.write(f'{epoch}\t{train_loss:.4f}\t{train_acc:.4f}\t'
                 f'{val_loss:.4f}\t{val_acc:.4f}\t{lr:.7f}\t{elapsed:.1f}\n')

@@ -9,7 +9,7 @@ from utils.util import mkdirs
 
 
 class BaseOptions:
-    """Các tham số dùng chung cho cả train.py và test.py.
+    """Các tham số dùng chung cho cả train và test
     (--dataroot, --name, --checkpoints_dir, --preprocess, --load_size,
     --crop_size, --batch_size, --gpu_ids, --continue_train, --epoch,
     --epoch_count, --save_epoch_freq).
