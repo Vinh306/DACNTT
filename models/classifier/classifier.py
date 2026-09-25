@@ -75,7 +75,7 @@ class MobileNetV4Classifier:
         print(f'learning rate = {lr:.7f}')
 
     def set_backbone_freeze(self, freeze: bool):
-        """Đóng băng/mở toàn bộ tham số trừ lớp classifier head cuối."""
+        """Đóng băng toàn bộ tham số trừ lớp classifier head cuối."""
         head_keywords = ('classifier', 'fc', 'head')
         for name, param in self.net.named_parameters():
             if not any(k in name for k in head_keywords):
