@@ -48,7 +48,7 @@ def create_dataloaders(opt):
     eval_tf = get_transform(opt, 'val')
     loaders = {}
 
-    # 1. Nếu đang ở chế độ TEST: Chỉ cần thư mục split được chỉ định (mặc định là 'test')
+    # Nếu đang ở chế độ TEST: Chỉ cần thư mục split được chỉ định (mặc định là 'test')
     if not opt.is_train:
         target_dir = os.path.join(opt.dataroot, opt.split)
         if not os.path.isdir(target_dir):
@@ -60,7 +60,7 @@ def create_dataloaders(opt):
         )
         return loaders, test_set.class_to_idx
 
-    # 2. Nếu đang ở chế độ TRAIN: Bắt buộc phải có thư mục train
+    # Nếu đang ở chế độ TRAIN: Bắt buộc phải có thư mục train
     train_dir = os.path.join(opt.dataroot, 'train')
     val_dir = os.path.join(opt.dataroot, 'val')
     test_dir = os.path.join(opt.dataroot, 'test')

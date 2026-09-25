@@ -80,10 +80,19 @@ class MobileNetV4Classifier:
         for name, param in self.net.named_parameters():
             if not any(k in name for k in head_keywords):
                 param.requires_grad = not freeze
+        
+        self._freeze_bn = freeze
 
     # train / eval step
     def train_step(self, images, labels):
         self.net.train()
+        
+        # Ép BatchNorm về eval() khi đóng băng backbone
+        if getattr(self, '_freeze_bn', False):
+            for m in self.net.modules():
+                if isinstance(m, nn.BatchNorm2d):
+                    m.eval()
+
         images, labels = images.to(self.device), labels.to(self.device)
         self.optimizer.zero_grad()
         logits = self.net(images)
