@@ -87,8 +87,8 @@ class MobileNetV4Classifier:
     def train_step(self, images, labels):
         self.net.train()
         
-        # Ép BatchNorm về eval() khi đóng băng backbone
-        if getattr(self, '_freeze_bn', False):
+        # Nếu dùng pretrained (Fine-tune), luôn ép BatchNorm về eval() để giữ running stats
+        if self.opt.pretrained:
             for m in self.net.modules():
                 if isinstance(m, nn.BatchNorm2d):
                     m.eval()
