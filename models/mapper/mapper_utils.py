@@ -466,3 +466,79 @@ class HubUploader:
             print(f"[hub] Đã đồng bộ {local_dir} lên {self.repo_id}")
         except Exception as error:
             print(f"[hub] Lỗi khi upload thư mục {local_dir}: {error}")
+
+
+# ----------------------------------------------------------------------------
+# 6. Dùng cho infer_mapper.py và evaluate_mapper.py
+# ----------------------------------------------------------------------------
+def make_restyle_id(args):
+    """Chuỗi nhận diện checkpoint ReStyle, dùng để kiểm tra cache latent còn hợp lệ không.
+    Phải giống cách train.py tạo ra (restyle_id) thì mới dùng chung được cache."""
+    return args.restyle_ckpt or f"{args.restyle_hf_repo}/{args.restyle_hf_file or 'best_model.pt(auto)'}"
+
+
+def get_or_extract_latents(net, opts, split_dir, cache_path, restyle_id, device,
+                           limit=None, batch_size=8, num_workers=2, recompute=False):
+    """
+    Trả về (latents (N, 14, 512), paths) của các ảnh trong split_dir, theo thứ tự list_images().
+
+    Dùng cache nếu có và còn hợp lệ (cùng checkpoint ReStyle, cùng số ảnh), nếu không thì đảo
+    ảnh bằng ReStyle. Chỉ ghi cache khi đảo đủ cả split (không dùng --max_images).
+    """
+    paths = list_images(split_dir)
+    if not paths:
+        raise FileNotFoundError(f"Không có ảnh nào trong {split_dir}")
+
+    if os.path.exists(cache_path) and not recompute:
+        cache = torch.load(cache_path, map_location="cpu", weights_only=False)
+        if cache.get("restyle_id") == restyle_id and len(cache["w"]) == len(paths):
+            print(f"[latents] Dùng cache {cache_path} ({len(paths)} ảnh)")
+            n = limit or len(paths)
+            return cache["w"][:n], paths[:n]
+        print("[latents] Cache không khớp (khác checkpoint ReStyle hoặc khác số ảnh), đảo lại.")
+
+    selected = paths[:limit] if limit else paths
+    w = extract_latents(net, opts, selected, device, batch_size, num_workers)
+    if not limit:
+        os.makedirs(os.path.dirname(os.path.abspath(cache_path)), exist_ok=True)
+        torch.save({"w": w, "paths": paths, "restyle_id": restyle_id}, cache_path)
+        print(f"[latents] Đã lưu cache {cache_path}")
+    return w, selected
+
+
+def load_mapper(checkpoint_path, device, num_layers, num_hypotheses=None, delta_scale=None):
+    """
+    Dựng lại CounterfactualMapper từ checkpoint do train.py lưu (đọc cấu hình trong ckpt['opts']).
+
+    Trả về: (mapper, class_names, delta_scale, train_opts)
+    Mapper không có tham số phụ thuộc số giả thuyết M, nên có thể đổi M lúc suy luận.
+    """
+    from mapper import CounterfactualMapper
+
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    train_opts = checkpoint["opts"]
+    class_names = checkpoint["class_names"]
+
+    mapper = CounterfactualMapper(
+        num_classes=len(class_names),
+        num_layers=num_layers,
+        num_hypotheses=train_opts["num_hypotheses"],
+        noise_dim=train_opts["noise_dim"],
+        class_embedding_dim=train_opts["class_embedding_dim"],
+        hidden_dim=train_opts["hidden_dim"],
+        num_hidden_layers=train_opts["num_hidden_layers"],
+        use_coarse=not train_opts["no_coarse"],
+        use_medium=not train_opts["no_medium"],
+        use_fine=not train_opts["no_fine"],
+        zero_init_last_layer=not train_opts["no_zero_init"],
+    )
+    mapper.load_state_dict(checkpoint["mapper"])
+    mapper.to(device)
+    freeze(mapper)
+
+    if num_hypotheses is not None:
+        mapper.num_hypotheses = num_hypotheses
+    scale = delta_scale if delta_scale is not None else train_opts["delta_scale"]
+    print(f"[mapper] Đã nạp checkpoint (bước {checkpoint.get('step')}), "
+          f"M={mapper.num_hypotheses}, delta_scale={scale}")
+    return mapper, class_names, scale, train_opts
