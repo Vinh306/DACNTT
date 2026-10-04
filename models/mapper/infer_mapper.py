@@ -201,26 +201,47 @@ def run(args):
             ])
         vmax = max(float(d.max()) for per_row in diffs for d in per_row) + 1e-8  # thang màu dùng chung
 
-        heat_fig, heat_axes = plt.subplots(n_rows, n_cols, figsize=(3.8 * n_cols, 4.2 * n_rows), squeeze=False)
+        # Mỗi lớp đích gồm 3 hàng: (1) ảnh phản thực, (2) heatmap, (3) heatmap phủ lên ảnh gốc.
+        n_sub = 3
+        heat_fig, heat_axes = plt.subplots(
+            n_rows * n_sub, n_cols, figsize=(3.8 * n_cols, 4.0 * n_rows * n_sub), squeeze=False
+        )
         im = None
+        orig_np = to_display(x[0])
         for r, row in enumerate(rows):
             target = row["target"]
-            heat_axes[r][0].imshow(to_display(x[0]))
-            heat_axes[r][0].set_title(f"Ảnh gốc\nLớp đích: {class_names[target]}", fontsize=9, pad=8)
+            r0 = r * n_sub
+            for k in range(n_sub):
+                heat_axes[r0 + k][0].imshow(orig_np)
+            heat_axes[r0][0].set_title(f"Ảnh gốc\nLớp đích: {class_names[target]}", fontsize=9, pad=8)
+            heat_axes[r0 + 1][0].set_title("Ảnh gốc", fontsize=9, pad=8)
+            heat_axes[r0 + 2][0].set_title("Ảnh gốc", fontsize=9, pad=8)
             for m in range(num_hypotheses):
                 d = diffs[r][m]
-                im = heat_axes[r][m + 1].imshow(d, cmap="inferno", vmin=0, vmax=vmax)
-                heat_axes[r][m + 1].set_title(
-                    f"Heatmap phản thực {m + 1}\nmean={d.mean():.3f} | max={d.max():.3f}",
+                p = row["probs"][m]
+
+                # Hàng 1: ảnh phản thực
+                heat_axes[r0][m + 1].imshow(to_display(row["images"][m]))
+                heat_axes[r0][m + 1].set_title(
+                    f"Phản thực {m + 1}\nDự đoán: {class_names[int(p.argmax())]} ({p.max():.2f})",
                     fontsize=9, pad=8,
                 )
+                # Hàng 2: heatmap độ khác biệt
+                im = heat_axes[r0 + 1][m + 1].imshow(d, cmap="inferno", vmin=0, vmax=vmax)
+                heat_axes[r0 + 1][m + 1].set_title(
+                    f"Heatmap {m + 1}\nmean={d.mean():.3f} | max={d.max():.3f}", fontsize=9, pad=8
+                )
+                # Hàng 3: heatmap phủ lên ảnh gốc
+                heat_axes[r0 + 2][m + 1].imshow(orig_np)
+                heat_axes[r0 + 2][m + 1].imshow(d, cmap="inferno", vmin=0, vmax=vmax, alpha=0.55)
+                heat_axes[r0 + 2][m + 1].set_title(f"Heatmap {m + 1} phủ lên ảnh gốc", fontsize=9, pad=8)
         for axis in heat_axes.flatten():
             axis.axis("off")
         heat_fig.suptitle(
             f"{stem}: |phản thực − {'ảnh gốc' if baseline_name == 'original' else 'ảnh tái tạo'}| "
             f"(sáng = thay đổi nhiều, thang màu dùng chung)", fontsize=11,
         )
-        heat_fig.tight_layout(rect=[0, 0, 0.93, 0.97], h_pad=2.0, w_pad=1.0)
+        heat_fig.tight_layout(rect=[0, 0, 0.93, 0.98], h_pad=2.5, w_pad=1.0)
         cbar_ax = heat_fig.add_axes([0.94, 0.15, 0.015, 0.7])
         heat_fig.colorbar(im, cax=cbar_ax)
 
