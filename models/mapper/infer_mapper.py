@@ -237,9 +237,7 @@ def run(args):
                 )
                 # Hàng 2: heatmap độ khác biệt
                 im = heat_axes[r0 + 1][m + 1].imshow(d, cmap="inferno", vmin=0, vmax=vmax)
-                heat_axes[r0 + 1][m + 1].set_title(
-                    f"Heatmap {m + 1}\nmean={d.mean():.3f} | max={d.max():.3f}", fontsize=9, pad=8
-                )
+                heat_axes[r0 + 1][m + 1].set_title(f"Heatmap {m + 1}", fontsize=9, pad=8)
                 # Hàng 3: heatmap phủ lên ảnh gốc
                 heat_axes[r0 + 2][m + 1].imshow(orig_np)
                 heat_axes[r0 + 2][m + 1].imshow(d, cmap="inferno", vmin=0, vmax=vmax, alpha=0.55)
