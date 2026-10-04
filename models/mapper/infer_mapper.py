@@ -7,6 +7,7 @@ Với mỗi ảnh đầu vào script sẽ:
     3. In dự đoán của classifier trên từng ảnh phản thực.
     4. Vẽ hình: mỗi hàng là một lớp đích, cột đầu là ảnh gốc, các cột sau là M ảnh phản thực,
        tiêu đề ghi dự đoán của classifier. Hình được lưu vào --out_dir.
+    5. Vẽ heatmap |ảnh phản thực - ảnh gốc| với cùng bố cục, lưu vào --out_dir.
 
 Ví dụ:
     python infer_mapper.py --restyle_dir /kaggle/working/restyle-encoder \\
@@ -184,9 +185,56 @@ def run(args):
             plt.show()
         plt.close(figure)
 
+        # ---------------- heatmap: |ảnh phản thực - ảnh gốc| ----------------
+        # "original": so với ảnh gốc x.
+        # "reconstruction": so với ảnh tái tạo G(E(x)); cách này loại phần sai lệch do encoder,
+        # chỉ còn phần thay đổi do mapper gây ra.
+        baseline_name = getattr(args, "heatmap_baseline", "original")
+        baseline = x[0] if baseline_name == "original" else x_rec[0]
+        base_np = to_display(baseline)
+
+        diffs = []  # diffs[r][m] = (H, W)
+        for row in rows:
+            diffs.append([
+                abs(to_display(row["images"][m]) - base_np).mean(axis=2)
+                for m in range(num_hypotheses)
+            ])
+        vmax = max(float(d.max()) for per_row in diffs for d in per_row) + 1e-8  # thang màu dùng chung
+
+        heat_fig, heat_axes = plt.subplots(n_rows, n_cols, figsize=(3.8 * n_cols, 4.2 * n_rows), squeeze=False)
+        im = None
+        for r, row in enumerate(rows):
+            target = row["target"]
+            heat_axes[r][0].imshow(to_display(x[0]))
+            heat_axes[r][0].set_title(f"Ảnh gốc\nLớp đích: {class_names[target]}", fontsize=9, pad=8)
+            for m in range(num_hypotheses):
+                d = diffs[r][m]
+                im = heat_axes[r][m + 1].imshow(d, cmap="inferno", vmin=0, vmax=vmax)
+                heat_axes[r][m + 1].set_title(
+                    f"Heatmap phản thực {m + 1}\nmean={d.mean():.3f} | max={d.max():.3f}",
+                    fontsize=9, pad=8,
+                )
+        for axis in heat_axes.flatten():
+            axis.axis("off")
+        heat_fig.suptitle(
+            f"{stem}: |phản thực − {'ảnh gốc' if baseline_name == 'original' else 'ảnh tái tạo'}| "
+            f"(sáng = thay đổi nhiều, thang màu dùng chung)", fontsize=11,
+        )
+        heat_fig.tight_layout(rect=[0, 0, 0.93, 0.97], h_pad=2.0, w_pad=1.0)
+        cbar_ax = heat_fig.add_axes([0.94, 0.15, 0.015, 0.7])
+        heat_fig.colorbar(im, cax=cbar_ax)
+
+        heatmap_path = os.path.join(args.out_dir, f"{stem}_heatmaps.png")
+        heat_fig.savefig(heatmap_path, dpi=130, bbox_inches="tight")
+        print(f"  Đã lưu heatmap: {heatmap_path}")
+        if args.show:
+            plt.show()
+        plt.close(heat_fig)
+
         all_results.append({
             "image": image_path,
             "figure": figure_path,
+            "heatmap_figure": heatmap_path,
             "original_probs": {class_names[c]: float(probs_x[c]) for c in range(num_classes)},
             "reconstruction_probs": {class_names[c]: float(probs_rec[c]) for c in range(num_classes)},
             "counterfactuals": [
