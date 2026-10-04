@@ -149,7 +149,7 @@ def run(args):
 
         # ---------------- vẽ hình ----------------
         n_rows, n_cols = len(rows), 1 + num_hypotheses
-        figure, axes = plt.subplots(n_rows, n_cols, figsize=(3.6 * n_cols, 3.9 * n_rows), squeeze=False)
+        figure, axes = plt.subplots(n_rows, n_cols, figsize=(3.8 * n_cols, 4.9 * n_rows), squeeze=False)
         for r, row in enumerate(rows):
             target = row["target"]
             axes[r][0].imshow(to_display(x[0]))
@@ -157,6 +157,7 @@ def run(args):
                 f"Ảnh gốc\nDự đoán: {class_names[predicted]} ({probs_x[predicted]:.2f})\n"
                 f"Lớp đích của hàng: {class_names[target]}",
                 fontsize=9,
+                pad=8,
             )
             for m in range(num_hypotheses):
                 p = row["probs"][m]
@@ -166,12 +167,15 @@ def run(args):
                     f"Phản thực {m + 1}\nDự đoán: {class_names[int(p.argmax())]} ({p.max():.2f})\n"
                     f"p[{class_names[target]}]={p[target]:.2f}",
                     fontsize=9,
+                    pad=8,
                     color="green" if reached else "red",
                 )
         for axis in axes.flatten():
             axis.axis("off")
         figure.suptitle(f"{stem}  (xanh: classifier dự đoán đúng lớp đích, đỏ: chưa)", fontsize=11)
-        figure.tight_layout()
+        # h_pad lớn để tiêu đề 3 dòng của hàng dưới không chạm vào ảnh của hàng trên;
+        # rect chừa chỗ phía trên cho suptitle.
+        figure.tight_layout(rect=[0, 0, 1, 0.97], h_pad=3.0, w_pad=1.5)
 
         figure_path = os.path.join(args.out_dir, f"{stem}_counterfactuals.png")
         figure.savefig(figure_path, dpi=130, bbox_inches="tight")
