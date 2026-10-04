@@ -213,7 +213,12 @@ def run(args):
             r0 = r * n_sub
             for k in range(n_sub):
                 heat_axes[r0 + k][0].imshow(orig_np)
-            heat_axes[r0][0].set_title(f"Ảnh gốc\nLớp đích: {class_names[target]}", fontsize=9, pad=8)
+            heat_axes[r0][0].set_title(
+                f"Ảnh gốc\nDự đoán: {class_names[predicted]} ({probs_x[predicted]:.2f})\n"
+                f"Lớp đích của hàng: {class_names[target]}",
+                fontsize=9,
+                pad=8,
+            )
             heat_axes[r0 + 1][0].set_title("Ảnh gốc", fontsize=9, pad=8)
             heat_axes[r0 + 2][0].set_title("Ảnh gốc", fontsize=9, pad=8)
             for m in range(num_hypotheses):
@@ -221,10 +226,14 @@ def run(args):
                 p = row["probs"][m]
 
                 # Hàng 1: ảnh phản thực
+                reached = int(p.argmax()) == target
                 heat_axes[r0][m + 1].imshow(to_display(row["images"][m]))
                 heat_axes[r0][m + 1].set_title(
-                    f"Phản thực {m + 1}\nDự đoán: {class_names[int(p.argmax())]} ({p.max():.2f})",
-                    fontsize=9, pad=8,
+                    f"Phản thực {m + 1}\nDự đoán: {class_names[int(p.argmax())]} ({p.max():.2f})\n"
+                    f"p[{class_names[target]}]={p[target]:.2f}",
+                    fontsize=9,
+                    pad=8,
+                    color="green" if reached else "red",
                 )
                 # Hàng 2: heatmap độ khác biệt
                 im = heat_axes[r0 + 1][m + 1].imshow(d, cmap="inferno", vmin=0, vmax=vmax)
@@ -238,10 +247,11 @@ def run(args):
         for axis in heat_axes.flatten():
             axis.axis("off")
         heat_fig.suptitle(
-            f"{stem}: |phản thực − {'ảnh gốc' if baseline_name == 'original' else 'ảnh tái tạo'}| "
+            f"{stem}  (xanh: classifier dự đoán đúng lớp đích, đỏ: chưa)\n"
+            f"Heatmap: |phản thực − {'ảnh gốc' if baseline_name == 'original' else 'ảnh tái tạo'}| "
             f"(sáng = thay đổi nhiều, thang màu dùng chung)", fontsize=11,
         )
-        heat_fig.tight_layout(rect=[0, 0, 0.93, 0.98], h_pad=2.5, w_pad=1.0)
+        heat_fig.tight_layout(rect=[0, 0, 0.93, 0.97], h_pad=3.0, w_pad=1.5)
         cbar_ax = heat_fig.add_axes([0.94, 0.15, 0.015, 0.7])
         heat_fig.colorbar(im, cax=cbar_ax)
 
