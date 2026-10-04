@@ -156,7 +156,7 @@ def run(args):
             axes[r][0].imshow(to_display(x[0]))
             axes[r][0].set_title(
                 f"Ảnh gốc\nDự đoán: {class_names[predicted]} ({probs_x[predicted]:.2f})\n"
-                f"Lớp đích của hàng: {class_names[target]}",
+                f"Lớp mục tiêu: {class_names[target]}",
                 fontsize=9,
                 pad=8,
             )
