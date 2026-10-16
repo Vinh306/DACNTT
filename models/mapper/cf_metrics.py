@@ -1,58 +1,53 @@
-"""
-Các chỉ số đánh giá ảnh phản thực.
-
-1. Counterfactual Validity (CV):
-       CV(X, X_c) = sum_x 1( ||f(x) - f(x_c)|| > tau ) / |X|        (tau = 0.8)
-   f(.) là vector xác suất đầu ra của classifier. Tài liệu không nêu rõ loại chuẩn ||.||,
-   nên mặc định dùng L2 (có thể đổi sang L1 bằng tham số norm).
-
-2. Rarity Score (RS):
-       RS(x_g) = (1/k) * sum_{x_r in NN_k(x_g)} || phi(x_g) - phi(x_r) ||_2
-   NN_k(x_g) là k mẫu THẬT gần x_g nhất trong không gian đặc trưng phi. RS càng lớn thì mẫu
-   càng "hiếm" (ít giống dữ liệu thật). Tài liệu không nêu giá trị k nên để tham số.
-
-3. FID: khoảng cách Frechet giữa phân phối đặc trưng Inception-v3 (pool3, 2048 chiều) của
-   ảnh phản thực và của ảnh thật. Dùng gói pytorch-fid (pip install pytorch-fid), trọng số
-   Inception được tải từ GitHub ở lần chạy đầu tiên.
-"""
-
 import numpy as np
 import torch
 
 
-# ----------------------------------------------------------------------------
 # 1. Counterfactual Validity
-# ----------------------------------------------------------------------------
-def prediction_gap(probs_original, probs_counterfactual, norm="l2"):
-    """
-    ||f(x) - f(x_c)|| cho từng cặp (ảnh gốc, ảnh phản thực).
+# def prediction_gap(probs_original, probs_counterfactual, norm="l2"):
+#     """
+#     ||f(x) - f(x_c)|| cho từng cặp (ảnh gốc, ảnh phản thực).
 
-    probs_original       : (n, C) xác suất của classifier trên ảnh gốc (đã lặp cho từng phản thực)
-    probs_counterfactual : (n, C) xác suất của classifier trên ảnh phản thực
-    Trả về: (n,)
-    """
-    difference = probs_counterfactual - probs_original
-    if norm == "l2":
-        return torch.sqrt((difference * difference).sum(dim=-1))
-    if norm == "l1":
-        return difference.abs().sum(dim=-1)
-    raise ValueError(f"norm phải là 'l2' hoặc 'l1', nhận được '{norm}'")
+#     probs_original       : (n, C) xác suất của classifier trên ảnh gốc (đã lặp cho từng phản thực)
+#     probs_counterfactual : (n, C) xác suất của classifier trên ảnh phản thực
+#     Trả về: (n,)
+#     """
+#     difference = probs_counterfactual - probs_original
+#     if norm == "l2":
+#         return torch.sqrt((difference * difference).sum(dim=-1))
+#     if norm == "l1":
+#         return difference.abs().sum(dim=-1)
+#     raise ValueError(f"norm phải là 'l2' hoặc 'l1', nhận được '{norm}'")
 
 
-def counterfactual_validity(probs_original, probs_counterfactual, tau=0.8, norm="l2"):
-    """
-    Trả về (cv, valid):
-        cv    : tỷ lệ phản thực có ||f(x) - f(x_c)|| > tau (số thực)
-        valid : (n,) mảng bool, True nếu phản thực đó hợp lệ
-    """
-    gap = prediction_gap(probs_original, probs_counterfactual, norm=norm)
-    valid = gap > tau
+# def counterfactual_validity(probs_original, probs_counterfactual, tau=0.8, norm="l2"):
+#     """
+#     Trả về (cv, valid):
+#         cv    : tỷ lệ phản thực có ||f(x) - f(x_c)|| > tau (số thực)
+#         valid : (n,) mảng bool, True nếu phản thực đó hợp lệ
+#     """
+#     gap = prediction_gap(probs_original, probs_counterfactual, norm=norm)
+#     valid = gap > tau
+#     return valid.float().mean().item(), valid
+def label_flip_validity(probs_source, probs_cf):
+    """CV mới: phản thực hợp lệ (=1) nếu nhãn argmax khác nhãn của ảnh gốc."""
+    valid = probs_cf.argmax(dim=1) != probs_source.argmax(dim=1)     # (n,)
     return valid.float().mean().item(), valid
 
 
-# ----------------------------------------------------------------------------
+def confidence_at_source_class(probs_source, probs_cf):
+    """
+    k = lớp dự đoán trên ảnh gốc (argmax probs_source).
+    Trả về, cho từng phản thực: p_gốc[k], p_phản_thực[k], và drop = p_gốc[k] - p_phản_thực[k].
+    """
+    k = probs_source.argmax(dim=1, keepdim=True)                     # (n, 1)
+    conf_source = probs_source.gather(1, k).squeeze(1)               # (n,)
+    conf_cf = probs_cf.gather(1, k).squeeze(1)                       # (n,)
+    return conf_source, conf_cf, conf_source - conf_cf
+
+
+
+
 # 2. Rarity Score
-# ----------------------------------------------------------------------------
 @torch.no_grad()
 def rarity_scores(phi_generated, phi_real, k=5, chunk_size=1024):
     """
@@ -74,9 +69,7 @@ def rarity_scores(phi_generated, phi_real, k=5, chunk_size=1024):
     return torch.cat(scores)
 
 
-# ----------------------------------------------------------------------------
 # 3. FID
-# ----------------------------------------------------------------------------
 class InceptionFeatures:
     """
     Trích đặc trưng pool3 (2048 chiều) của Inception-v3 dùng cho FID.
@@ -112,9 +105,8 @@ def frechet_distance(features_a, features_b):
     return float(calculate_frechet_distance(mu_a, sigma_a, mu_b, sigma_b))
 
 
-# ----------------------------------------------------------------------------
+
 # Tiện ích thống kê
-# ----------------------------------------------------------------------------
 def describe(values):
     """mean, std, median, min, max của một tensor 1 chiều."""
     values = values.float()

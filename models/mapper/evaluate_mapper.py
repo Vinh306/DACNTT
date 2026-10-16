@@ -1,23 +1,5 @@
-"""
-Đánh giá mapper trên một tập ảnh gốc bằng ba chỉ số:
-    - Counterfactual Validity (CV, tau = 0.8)
-    - Rarity Score (RS, k láng giềng gần nhất trong không gian đặc trưng phi)
-    - FID (Inception-v3, giữa ảnh phản thực và ảnh thật)
 
-Cách làm:
-    - Mỗi ảnh gốc trong --eval_split được tạo phản thực cho MỌI lớp khác lớp mà classifier dự đoán
-      trên ảnh gốc, mỗi lớp đích M giả thuyết. Tổng số ảnh phản thực = N x (C - 1) x M.
-    - Tập tham chiếu ảnh THẬT cho RS và FID là --ref_split (mặc định train), tách khỏi tập tạo
-      phản thực (mặc định test) để ảnh gốc không tự trở thành láng giềng gần nhất của phản thực.
-    - Ngoài ba chỉ số chính, script còn tính "mốc thực": chính các chỉ số RS và FID nhưng cho ảnh
-      thật của --eval_split so với --ref_split. Mốc này cho biết giá trị nào là bình thường khi
-      ảnh thật cũng bị đem ra so, vì thang đo của RS và FID phụ thuộc mạng đặc trưng và số mẫu.
-
-Ví dụ:
-    python evaluate_mapper.py --restyle_dir /kaggle/working/restyle-encoder \\
-        --data_dir /kaggle/working/datasets/ham10000_skin
-"""
-
+# import torch_geometric
 import json
 import os
 
@@ -47,7 +29,7 @@ def run(args):
         print("[cảnh báo] --eval_split trùng --ref_split: ảnh gốc sẽ là láng giềng của chính nó, "
               "RS và FID sẽ bị thiên lệch. Nên để hai tập khác nhau.")
 
-    # ---------------- 1. nạp model ----------------
+    # nạp model
     restyle_ckpt = U.resolve_checkpoint(
         args.restyle_ckpt, args.restyle_hf_repo, args.restyle_hf_file,
         suffix="best_model.pt", token=hf_token, what="ReStyle-e4e",
@@ -76,7 +58,7 @@ def run(args):
     M = mapper.num_hypotheses
     inception = CFM.InceptionFeatures(device)
 
-    # ---------------- 2. latent W+ của ảnh gốc cần tạo phản thực ----------------
+    # latent W+ của ảnh gốc cần tạo phản thực
     latents_dir = args.latents_dir or os.path.join(args.out_dir, "latents")
     latents, eval_paths = U.get_or_extract_latents(
         net, restyle_opts,
@@ -94,7 +76,7 @@ def run(args):
     if args.ref_max_images:
         ref_paths = ref_paths[:args.ref_max_images]
 
-    # ---------------- 3. đặc trưng của ảnh THẬT (tham chiếu và ảnh gốc) ----------------
+    # đặc trưng của ảnh THẬT (tham chiếu và ảnh gốc)
     @torch.no_grad()
     def real_pass(paths, description):
         """Với ảnh thật: xác suất của classifier, đặc trưng phi và đặc trưng Inception."""
@@ -111,64 +93,53 @@ def run(args):
 
     probs_ref, phi_ref, inc_ref = real_pass(ref_paths, f"Ảnh thật tham chiếu ({args.ref_split})")
     probs_eval, phi_eval, inc_eval = real_pass(eval_paths, f"Ảnh gốc ({args.eval_split})")
-    current_class = probs_eval.argmax(dim=1)                                  # (N,) lớp dự đoán trên ảnh gốc
+    current_class = probs_eval.argmax(dim=1)  # (N,) lớp dự đoán trên ảnh gốc
 
-    # ---------------- 4. sinh ảnh phản thực cho mọi lớp đích ----------------
-    # Với offset o = 1..C-1: lớp đích = (lớp hiện tại + o) % C, tức đủ C-1 lớp khác lớp hiện tại.
-    generated = {offset: {"probs": [], "phi": [], "inc": [], "target": []} for offset in range(1, num_classes)}
+    # sinh ảnh phản thực cho lớp có xác suất cao thứ hai ở ảnh gốc
+    # probs_eval: (N, C) → argsort giảm dần, cột 1 = lớp thứ 2
+    second_class = probs_eval.argsort(dim=1, descending=True)[:, 1]  # (N,)
 
-    with torch.no_grad():
-        for start in tqdm(range(0, num_images, args.batch_size), desc="Sinh ảnh phản thực"):
-            w = latents[start:start + args.batch_size].to(device)             # (b, L, 512)
-            b = w.shape[0]
-            current = current_class[start:start + b].to(device)
-
-            for offset in range(1, num_classes):
-                target = (current + offset) % num_classes                     # (b,)
-                delta = mapper(w, target)                                     # (b, M, L, 512)
-                w_hat = apply_delta(w, delta, scale=delta_scale)              # (b, M, L, 512)
-                x_hat = U.decode(decoder, w_hat.reshape(b * M, num_layers, w.shape[2]))
-
-                logits_hat, phi_hat = scorer(x_hat)
-                store = generated[offset]
-                store["probs"].append(torch.softmax(logits_hat, dim=-1).view(b, M, num_classes).cpu())
-                store["phi"].append(phi_hat.float().view(b, M, -1).cpu())
-                store["inc"].append(inception(to_01(x_hat)).view(b, M, -1))
-                store["target"].append(target.cpu())
-
-    # ---------------- 5. gộp thành mảng phẳng theo từng ảnh phản thực ----------------
     probs_source_all, probs_cf_all, phi_cf_all, inc_cf_all = [], [], [], []
     target_all, source_all = [], []
 
-    for offset in range(1, num_classes):
-        store = generated[offset]
-        probs_cf = torch.cat(store["probs"])                                  # (N, M, C)
-        target = torch.cat(store["target"])                                   # (N,)
+    with torch.no_grad():
+        for start in tqdm(range(0, num_images, args.batch_size), desc="Sinh ảnh phản thực"):
+            w = latents[start:start + args.batch_size].to(device)        # (b, L, 512)
+            b = w.shape[0]
+            target = second_class[start:start + b].to(device)            # (b,)
 
-        probs_source_all.append(probs_eval[:, None, :].expand(-1, M, -1).reshape(-1, num_classes))
-        probs_cf_all.append(probs_cf.reshape(-1, num_classes))
-        phi_cf_all.append(torch.cat(store["phi"]).reshape(-1, phi_eval.shape[1]))
-        inc_cf_all.append(torch.cat(store["inc"]).reshape(-1, inc_eval.shape[1]))
-        target_all.append(target[:, None].expand(-1, M).reshape(-1))
-        source_all.append(current_class[:, None].expand(-1, M).reshape(-1))
+            delta = mapper(w, target)                                     # (b, M, L, 512)
+            w_hat = apply_delta(w, delta, scale=delta_scale)              # (b, M, L, 512)
+            x_hat = U.decode(decoder, w_hat.reshape(b * M, num_layers, w.shape[2]))
 
-    probs_source = torch.cat(probs_source_all)
-    probs_cf = torch.cat(probs_cf_all)
-    phi_cf = torch.cat(phi_cf_all)
-    inc_cf = torch.cat(inc_cf_all)
-    target_flat = torch.cat(target_all)
-    source_flat = torch.cat(source_all)
-    num_cf = probs_cf.shape[0]
+            logits_hat, phi_hat = scorer(x_hat)
+            probs_hat = torch.softmax(logits_hat, dim=-1).view(b, M, num_classes).cpu()
 
-    # ---------------- 6. Counterfactual Validity ----------------
-    cv, valid = CFM.counterfactual_validity(probs_source, probs_cf, tau=args.cv_tau, norm=args.cv_norm)
+            probs_source_all.append(probs_eval[start:start + b, None, :].expand(-1, M, -1).reshape(-1, num_classes))
+            probs_cf_all.append(probs_hat.reshape(-1, num_classes))
+            phi_cf_all.append(phi_hat.float().view(b, M, -1).cpu().reshape(-1, phi_eval.shape[1]))
+            inc_cf_all.append(inception(to_01(x_hat)).view(b, M, -1).reshape(-1, inc_eval.shape[1]))
+            target_all.append(target.cpu()[:, None].expand(-1, M).reshape(-1))
+            source_all.append(current_class[start:start + b, None].expand(-1, M).reshape(-1))
+
+    probs_source = torch.cat(probs_source_all)   # (N*M, C)
+    probs_cf     = torch.cat(probs_cf_all)       # (N*M, C)
+    phi_cf       = torch.cat(phi_cf_all)         # (N*M, D)
+    inc_cf       = torch.cat(inc_cf_all)         # (N*M, 2048)
+    target_flat  = torch.cat(target_all)         # (N*M,)
+    source_flat  = torch.cat(source_all)         # (N*M,)
+    num_cf       = probs_cf.shape[0]
+
+
+    # Counterfactual Validity
+    cv, valid = CFM.label_flip_validity(probs_source, probs_cf)
     predicted_cf = probs_cf.argmax(dim=1)
     reached_target = (predicted_cf == target_flat).float().mean().item()
     decision_changed = (predicted_cf != source_flat).float().mean().item()
 
     # CV theo từng cặp (ảnh gốc, lớp đích): chỉ cần ít nhất 1 trong M giả thuyết hợp lệ
-    valid_per_pair = valid.view(num_classes - 1, num_images, M)
-    cv_any_hypothesis = valid_per_pair.any(dim=2).float().mean().item()
+    valid_per_pair = valid.view(num_images, M)
+    cv_any_hypothesis = valid_per_pair.any(dim=1).float().mean().item()
 
     per_target = {}
     for c, name in enumerate(class_names):
@@ -179,23 +150,30 @@ def run(args):
                 "cv": valid[mask].float().mean().item(),
                 "reached_target": (predicted_cf[mask] == c).float().mean().item(),
             }
+    
+    # Confidence Drop
+    conf_src, conf_cf_vals, conf_drop = CFM.confidence_at_source_class(probs_source, probs_cf)
+    cd_stats = {
+        "mean_source": conf_src.mean().item(),
+        "std_source":  conf_src.std().item(),
+        "mean_cf":     conf_cf_vals.mean().item(),
+        "std_cf":      conf_cf_vals.std().item(),
+        "mean_drop":   conf_drop.mean().item(),
+        "std_drop":    conf_drop.std().item(),
+    }
 
-    # ---------------- 7. Rarity Score ----------------
+
+    # Rarity Score
     rarity_cf = CFM.rarity_scores(phi_cf, phi_ref, k=args.rarity_k)
     rarity_real = CFM.rarity_scores(phi_eval, phi_ref, k=args.rarity_k)
 
-    # ---------------- 8. FID ----------------
+    # FID 
     fid_cf = CFM.frechet_distance(inc_cf, inc_ref)
     fid_real = CFM.frechet_distance(inc_eval, inc_ref)
 
-    # ---------------- 9. in kết quả ----------------
+    # in kết quả 
     print("\n" + "=" * 78)
-    print(f"Ảnh gốc: {num_images} ({args.eval_split}) | tham chiếu thật: {len(ref_paths)} ({args.ref_split}) | "
-          f"M={M} | phản thực: {num_cf}")
-    print(f"Mapper: {os.path.basename(mapper_ckpt)} | delta_scale={delta_scale} | phi: {args.feature_extractor}")
-    print("=" * 78)
-
-    print(f"\n[1] Counterfactual Validity (tau={args.cv_tau}, chuẩn {args.cv_norm.upper()})")
+    print(f"\n[1] Counterfactual Validity")
     print(f"    CV (mọi phản thực)               : {cv:.4f}")
     print(f"    CV (>=1 trong {M} giả thuyết)       : {cv_any_hypothesis:.4f}   (tính theo cặp ảnh gốc - lớp đích)")
     print(f"    Tỷ lệ classifier xếp vào lớp đích: {reached_target:.4f}")
@@ -203,27 +181,32 @@ def run(args):
     for name, stats in per_target.items():
         print(f"      lớp đích {name:<4}: n={stats['count']:<6} CV={stats['cv']:.4f}  "
               f"đạt lớp đích={stats['reached_target']:.4f}")
+    print(f"\n[2] Confidence Drop")
+    print(f"    Conf ảnh gốc  : mean={cd_stats['mean_source']:.4f}  std={cd_stats['std_source']:.4f}")
+    print(f"    Conf phản thực: mean={cd_stats['mean_cf']:.4f}  std={cd_stats['std_cf']:.4f}")
+    print(f"    Drop          : mean={cd_stats['mean_drop']:.4f}  std={cd_stats['std_drop']:.4f}")
 
-    print(f"\n[2] Rarity Score (k={args.rarity_k}, phi = {args.feature_extractor}, tham chiếu {args.ref_split})")
+
+    print(f"\n[3] Rarity Score (k={args.rarity_k}, phi = {args.feature_extractor}, tham chiếu {args.ref_split})")
     rs_stats, rs_real_stats = CFM.describe(rarity_cf), CFM.describe(rarity_real)
     print(f"    Ảnh phản thực: mean={rs_stats['mean']:.4f}  std={rs_stats['std']:.4f}  median={rs_stats['median']:.4f}")
     print(f"    Mốc ảnh thật : mean={rs_real_stats['mean']:.4f}  std={rs_real_stats['std']:.4f}  "
           f"median={rs_real_stats['median']:.4f}")
 
-    print(f"\n[3] FID (Inception-v3 pool3, so với ảnh thật {args.ref_split})")
+    print(f"\n[4] FID (Inception-v3 pool3, so với ảnh thật {args.ref_split})")
     print(f"    Ảnh phản thực : {fid_cf:.2f}   (n={num_cf})")
     print(f"    Mốc ảnh thật  : {fid_real:.2f}   (n={num_images}, {args.eval_split} so với {args.ref_split})")
-    if num_cf < 2048 or num_images < 2048:
-        print("    Lưu ý: số mẫu ít hơn 2048 (số chiều đặc trưng) nên FID bị lệch cao và không so được "
-              "với con số trong bài báo khác. Chỉ nên so giữa các lần chạy cùng số mẫu.")
+    # if num_cf < 2048 or num_images < 2048:
+    #     print("    Lưu ý: số mẫu ít hơn 2048 (số chiều đặc trưng) nên FID bị lệch cao và không so được "
+    #           "với con số trong bài báo khác. Chỉ nên so giữa các lần chạy cùng số mẫu.")
 
-    # ---------------- 10. lưu JSON ----------------
+    # lưu JSON
     result = {
         "config": {
             "mapper_ckpt": mapper_ckpt, "eval_split": args.eval_split, "ref_split": args.ref_split,
             "num_images": num_images, "num_ref_images": len(ref_paths), "num_hypotheses": M,
             "num_counterfactuals": num_cf, "delta_scale": delta_scale,
-            "feature_extractor": args.feature_extractor, "cv_tau": args.cv_tau, "cv_norm": args.cv_norm,
+            "feature_extractor": args.feature_extractor,
             "rarity_k": args.rarity_k, "seed": args.seed,
         },
         "counterfactual_validity": {
@@ -231,6 +214,7 @@ def run(args):
             "reached_target": reached_target, "decision_changed": decision_changed,
             "per_target_class": per_target,
         },
+        "confidence_drop": cd_stats,
         "rarity_score": {"counterfactual": rs_stats, "real_baseline": rs_real_stats},
         "fid": {"counterfactual": fid_cf, "real_baseline": fid_real},
     }

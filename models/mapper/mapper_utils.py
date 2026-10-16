@@ -39,9 +39,7 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
 
 
-# ----------------------------------------------------------------------------
-# 0. Tiện ích nhỏ
-# ----------------------------------------------------------------------------
+# hàm tạo seed
 def set_seed(seed):
     random.seed(seed)
     np.random.seed(seed)
@@ -50,8 +48,8 @@ def set_seed(seed):
         torch.cuda.manual_seed_all(seed)
 
 
+# lấy danh sách ảnh
 def list_images(root):
-    """Liệt kê đệ quy mọi file ảnh dưới root, sắp xếp theo tên để kết quả ổn định."""
     paths = []
     for dir_path, _, file_names in os.walk(root):
         for file_name in file_names:
@@ -60,18 +58,15 @@ def list_images(root):
     return sorted(paths)
 
 
+# đóng băng module
 def freeze(module):
-    """Đóng băng module: eval() và không tính gradient cho tham số.
-    Gradient vẫn chảy ngược QUA module tới đầu vào, đây là điều ta cần."""
     module.eval()
     for parameter in module.parameters():
         parameter.requires_grad_(False)
     return module
 
 
-# ----------------------------------------------------------------------------
-# 1. Vá op CUDA của StyleGAN2 trong repo ReStyle (bản PyTorch thuần)
-# ----------------------------------------------------------------------------
+# Vá op CUDA của StyleGAN2 trong repo ReStyle (bản PyTorch thuần)
 _FUSED_ACT_SRC = '''import torch
 from torch import nn
 import torch.nn.functional as F
@@ -140,14 +135,8 @@ def upfirdn2d_native(input, kernel, up_x, up_y, down_x, down_y, pad_x0, pad_x1, 
 '''
 
 
+# vá lỗi biên dịch op CUDA
 def patch_restyle_ops(restyle_dir):
-    """
-    Repo ReStyle gốc biên dịch op CUDA lúc import (cần nvcc và CUDA_HOME), thường
-    lỗi trên Kaggle. Hàm này thay hai file op bằng bản PyTorch thuần, giống hệt cell
-    "Vá op CUDA" trong notebook ReStyle-e4e của bạn.
-
-    Idempotent: chỉ ghi đè nếu file còn là bản gốc (có chứa 'cpp_extension').
-    """
     op_dir = os.path.join(restyle_dir, "models", "stylegan2", "op")
     for file_name, source in (("fused_act.py", _FUSED_ACT_SRC), ("upfirdn2d.py", _UPFIRDN2D_SRC)):
         path = os.path.join(op_dir, file_name)
@@ -161,6 +150,7 @@ def patch_restyle_ops(restyle_dir):
             print(f"[patch] Đã thay {file_name} bằng bản PyTorch thuần.")
 
 
+# thêm đường dẫn của mã nguồn ReStyle vào hệ thống module của Python
 def add_restyle_to_path(restyle_dir):
     restyle_dir = os.path.abspath(restyle_dir)
     if not os.path.isdir(os.path.join(restyle_dir, "models")):
@@ -172,9 +162,7 @@ def add_restyle_to_path(restyle_dir):
     return restyle_dir
 
 
-# ----------------------------------------------------------------------------
-# 2. Nạp ReStyle-e4e: encoder E và decoder G (StyleGAN2) từ MỘT checkpoint
-# ----------------------------------------------------------------------------
+# Nạp ReStyle-e4e: encoder E và decoder G (StyleGAN2) từ MỘT checkpoint
 def load_restyle(restyle_dir, checkpoint_path, device, patch_ops=True):
     """
     Trả về (net, opts):
@@ -182,19 +170,18 @@ def load_restyle(restyle_dir, checkpoint_path, device, patch_ops=True):
         net.decoder : StyleGAN2 (rosinality), nhận W+ (B, 14, 512)
         net.latent_avg : (14, 512)
         net.face_pool  : AdaptiveAvgPool2d((256, 256))
-    Toàn bộ mạng được đóng băng.
     """
     restyle_dir = add_restyle_to_path(restyle_dir)
     if patch_ops:
         patch_restyle_ops(restyle_dir)
 
-    # Import trễ vì phải sau khi thêm restyle_dir vào sys.path
+    # Import sau khi thêm restyle_dir vào sys.path
     from models.e4e import e4e
     from utils.model_utils import ENCODER_TYPES
 
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     opts_dict = dict(checkpoint["opts"])
-    # Ghi đè các đường dẫn/thiết bị của máy lúc train bằng của máy hiện tại
+    # Ghi đè các đường dẫn
     opts_dict["checkpoint_path"] = checkpoint_path
     opts_dict["device"] = str(device)
     opts = Namespace(**opts_dict)
@@ -214,24 +201,15 @@ def load_restyle(restyle_dir, checkpoint_path, device, patch_ops=True):
     return net, opts
 
 
+# Sinh ảnh từ W+ bằng decoder StyleGAN2
 def decode(decoder, w_plus):
-    """
-    Sinh ảnh từ W+ bằng decoder StyleGAN2 của ReStyle.
-        w_plus: (N, 14, 512)  (hoặc (N, 512), decoder sẽ tự lặp lên 14 lớp)
-    Trả về ảnh (N, 3, 256, 256) với giá trị xấp xỉ trong [-1, 1].
-    randomize_noise=False: dùng noise cố định để kết quả tái lập được và các giả thuyết
-    chỉ khác nhau do w, không do noise ngẫu nhiên của StyleGAN2.
-    """
     images, _ = decoder([w_plus], input_is_latent=True, randomize_noise=False)
     return images
 
 
-# ----------------------------------------------------------------------------
-# 3. Đảo ảnh -> latent W+ bằng ReStyle (vòng lặp residual nhiều bước)
-# ----------------------------------------------------------------------------
+# Đảo ảnh -> latent W+ bằng ReStyle
 class ImagePathDataset(Dataset):
-    """Đọc ảnh, resize 256, chuẩn hóa về [-1, 1] (đúng transform_inference của ReStyle)."""
-
+    """Đọc ảnh, resize 256, chuẩn hóa về [-1, 1]"""
     def __init__(self, paths, size=256):
         self.paths = paths
         self.transform = T.Compose([
@@ -248,10 +226,9 @@ class ImagePathDataset(Dataset):
         return self.transform(image)
 
 
+# Ảnh tương ứng với latent trung bình, dùng làm 3 kênh sau của bước lặp đầu tiên của restyle
 @torch.no_grad()
 def get_average_image(net, device):
-    """Ảnh tương ứng với latent trung bình, dùng làm 3 kênh sau của bước lặp đầu tiên.
-    (Giống utils/inference_utils.py của ReStyle, nhưng không gán cứng .to('cuda').)"""
     avg_image = net(
         net.latent_avg.unsqueeze(0),
         input_code=True,
@@ -262,14 +239,13 @@ def get_average_image(net, device):
     return avg_image.to(device).float().detach()
 
 
+# Vòng lặp inversion của ReStyle
 @torch.no_grad()
 def invert_batch(net, inputs, avg_image, n_iters):
     """
-    Vòng lặp inversion của ReStyle (theo utils/inference_utils.run_on_batch):
         bước 0: đầu vào encoder = [ảnh, ảnh trung bình]  (6 kênh)
         bước t: đầu vào encoder = [ảnh, ảnh tái tạo của bước t-1]
-    Mỗi bước dự đoán residual cộng vào latent của bước trước.
-    Trả về latent cuối cùng (B, 14, 512).
+        Trả về latent cuối cùng (B, 14, 512).
     """
     y_hat, latent = None, None
     for iteration in range(n_iters):
@@ -286,14 +262,13 @@ def invert_batch(net, inputs, avg_image, n_iters):
             return_latents=True,
             resize=False,
         )
-        # Resize về 256 trước khi đưa vào bước kế tiếp (giống ReStyle)
+        # Resize về 256 trước khi đưa vào bước kế tiếp
         y_hat = net.face_pool(y_hat)
     return latent
 
 
 @torch.no_grad()
 def extract_latents(net, opts, image_paths, device, batch_size=8, num_workers=2):
-    """Đảo toàn bộ danh sách ảnh -> tensor (N, 14, 512) trên CPU."""
     loader = DataLoader(
         ImagePathDataset(image_paths),
         batch_size=batch_size,
@@ -311,22 +286,13 @@ def extract_latents(net, opts, image_paths, device, batch_size=8, num_workers=2)
     return torch.cat(latents, dim=0)
 
 
-# ----------------------------------------------------------------------------
-# 4. Classifier hộp đen (MobileNetV4, timm) và bộ trích đặc trưng phi
-# ----------------------------------------------------------------------------
+# Classifier hộp đen (MobileNetV4, timm) và bộ trích đặc trưng phi
 class Scorer(nn.Module):
     """
-    Bọc classifier f và bộ trích đặc trưng phi.
-
-    Đầu vào : ảnh từ StyleGAN2 trong khoảng [-1, 1], shape (N, 3, H, W)
-    Đầu ra  : (logits, phi)
-        logits : (N, C)  đầu ra của classifier
-        phi    : (N, D)  vector đặc trưng
-
-    Hai chế độ cho phi:
-        extractor=None  -> phi = đặc trưng ngay trước lớp phân loại của CHÍNH classifier
-                           (một lần forward cho cả logits và phi).
-        extractor=model -> phi = đầu ra của một mạng khác (ví dụ MobileNetV4 ImageNet).
+    Đầu vào: ảnh từ StyleGAN2 trong khoảng [-1, 1], shape (N, 3, H, W)
+    Đầu ra: (logits, phi)
+        logits: (N, C)  đầu ra của classifier
+        phi: (N, D)  vector đặc trưng
     """
 
     def __init__(self, classifier, extractor=None, image_size=256):
@@ -337,8 +303,8 @@ class Scorer(nn.Module):
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
         self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
 
+    # chuẩn hóa ảnh
     def preprocess(self, images):
-        # [-1, 1] -> [0, 1] -> chuẩn hóa ImageNet (đúng như lúc train classifier)
         x = ((images + 1.0) / 2.0).clamp(0.0, 1.0)
         if x.shape[-1] != self.image_size or x.shape[-2] != self.image_size:
             x = F.interpolate(x, size=(self.image_size, self.image_size),
@@ -357,9 +323,8 @@ class Scorer(nn.Module):
         return logits, phi
 
 
+# Tải model mobilenetv4
 def load_classifier(checkpoint_path, model_name, device):
-    """Nạp classifier theo đúng định dạng checkpoint trong notebook MobileNetV4 của bạn
-    (khóa 'model_state_dict' và 'class_to_idx')."""
     import timm
 
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
@@ -373,13 +338,8 @@ def load_classifier(checkpoint_path, model_name, device):
     return model, class_names
 
 
+# mô hình trích xuất đặc trưng
 def build_scorer(classifier_checkpoint, classifier_name, feature_extractor, image_size, device):
-    """
-    feature_extractor:
-        "classifier"       : phi = đặc trưng của chính classifier (hộp đen).
-        "timm:<tên model>" : phi = đặc trưng (đã pool) của model timm pretrained ImageNet,
-                             ví dụ "timm:mobilenetv4_conv_small" hoặc "timm:resnet18".
-    """
     classifier, class_names = load_classifier(classifier_checkpoint, classifier_name, device)
 
     extractor = None
@@ -397,16 +357,14 @@ def build_scorer(classifier_checkpoint, classifier_name, feature_extractor, imag
     return scorer, class_names
 
 
-# ----------------------------------------------------------------------------
-# 5. Hugging Face Hub
-# ----------------------------------------------------------------------------
+# Hugging Face Hub
 def resolve_checkpoint(local_path, repo_id, filename, suffix, token=None, what="checkpoint"):
     """
     Trả về đường dẫn file cục bộ của checkpoint.
         - Có local_path        -> dùng luôn.
         - Có filename          -> tải đúng file đó từ repo_id.
         - Không có filename    -> tìm trong repo các file kết thúc bằng `suffix`,
-                                  lấy file cuối theo thứ tự chữ cái (giống notebook của bạn).
+                                  lấy file cuối theo thứ tự chữ cái.
     """
     if local_path:
         if not os.path.exists(local_path):

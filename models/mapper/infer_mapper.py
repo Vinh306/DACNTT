@@ -122,7 +122,8 @@ def run(args):
                 print(f"  Cảnh báo: lớp đích '{class_names[fixed_target]}' trùng lớp dự đoán trên ảnh gốc.")
             targets = [fixed_target]
         else:
-            targets = [c for c in range(num_classes) if c != predicted]
+            second_best = int(probs_x.argsort(descending=True)[1])
+            targets = [second_best]
 
         rows = []
         with torch.no_grad():

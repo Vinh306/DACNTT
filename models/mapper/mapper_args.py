@@ -59,9 +59,7 @@ def add_shared_args(parser):
     group.add_argument("--device", type=str, default="cuda")
 
 
-# ----------------------------------------------------------------------------
 # train.py
-# ----------------------------------------------------------------------------
 def build_train_parser(description=None):
     parser = argparse.ArgumentParser(description=description, formatter_class=HelpFormatter)
 
@@ -134,9 +132,8 @@ def build_train_parser(description=None):
     return parser
 
 
-# ----------------------------------------------------------------------------
+
 # estimate_d.py
-# ----------------------------------------------------------------------------
 def build_estimate_d_parser(description=None):
     parser = argparse.ArgumentParser(description=description, formatter_class=HelpFormatter)
 
@@ -160,9 +157,8 @@ def build_estimate_d_parser(description=None):
     return parser
 
 
-# ----------------------------------------------------------------------------
+
 # Dùng chung cho infer_mapper.py và evaluate_mapper.py
-# ----------------------------------------------------------------------------
 def add_mapper_checkpoint_args(parser):
     """Khai báo nơi lấy checkpoint của mapper đã train."""
     group = parser.add_argument_group("Checkpoint mapper đã train")
@@ -178,9 +174,8 @@ def add_mapper_checkpoint_args(parser):
                        help="Hệ số nhân delta. Mặc định lấy từ checkpoint.")
 
 
-# ----------------------------------------------------------------------------
+
 # infer_mapper.py
-# ----------------------------------------------------------------------------
 def build_infer_parser(description=None):
     parser = argparse.ArgumentParser(description=description, formatter_class=HelpFormatter)
 
@@ -188,8 +183,8 @@ def build_infer_parser(description=None):
     group.add_argument("--images", type=str, nargs="+", required=True,
                        help="Một hoặc nhiều đường dẫn ảnh cần tạo phản thực.")
     group.add_argument("--target_class", type=str, default=None,
-                       help="Lớp đích (tên hoặc chỉ số). Bỏ trống = tạo phản thực cho TẤT CẢ lớp khác "
-                            "lớp mà classifier dự đoán trên ảnh gốc.")
+                       help="Lớp đích (tên hoặc chỉ số). Bỏ trống = tự động chọn lớp có xác suất "
+                            "cao thứ hai theo dự đoán của classifier trên ảnh gốc.")
     group.add_argument("--out_dir", type=str, default="./infer_results",
                        help="Thư mục lưu hình và file JSON kết quả.")
     group.add_argument("--show", action="store_true", help="Hiện hình bằng plt.show() (ngoài notebook).")
@@ -199,9 +194,8 @@ def build_infer_parser(description=None):
     return parser
 
 
-# ----------------------------------------------------------------------------
+
 # evaluate_mapper.py
-# ----------------------------------------------------------------------------
 def build_eval_parser(description=None):
     parser = argparse.ArgumentParser(description=description, formatter_class=HelpFormatter)
 
@@ -225,10 +219,10 @@ def build_eval_parser(description=None):
                        help="Tên file JSON lưu kết quả (nằm trong --out_dir).")
 
     group = parser.add_argument_group("Tham số của các chỉ số")
-    group.add_argument("--cv_tau", type=float, default=0.8,
-                       help="Ngưỡng tau của Counterfactual Validity (theo tài liệu: 0.8).")
-    group.add_argument("--cv_norm", type=str, default="l2", choices=["l2", "l1"],
-                       help="Chuẩn dùng cho ||f(x) - f(x_c)|| trên vector xác suất của classifier.")
+    # group.add_argument("--cv_tau", type=float, default=0.8,
+    #                    help="Ngưỡng tau của Counterfactual Validity (theo tài liệu: 0.8).")
+    # group.add_argument("--cv_norm", type=str, default="l2", choices=["l2", "l1"],
+    #                    help="Chuẩn dùng cho ||f(x) - f(x_c)|| trên vector xác suất của classifier.")
     group.add_argument("--rarity_k", type=int, default=5,
                        help="Số láng giềng gần nhất k của Rarity Score (tài liệu không nêu giá trị).")
 
