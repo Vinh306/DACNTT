@@ -344,13 +344,27 @@ def build_scorer(classifier_checkpoint, classifier_name, feature_extractor, imag
 
     extractor = None
     if feature_extractor != "classifier":
-        if not feature_extractor.startswith("timm:"):
-            raise ValueError("--feature_extractor phải là 'classifier' hoặc 'timm:<tên model>'")
-        import timm
-        extractor_name = feature_extractor[len("timm:"):]
-        extractor = timm.create_model(extractor_name, pretrained=True, num_classes=0)
-        extractor.to(device)
-        freeze(extractor)
+        # NẾU LÀ ĐƯỜNG DẪN ĐẾN CHECKPOINT FINETUNED (.pth / .pt)
+        if feature_extractor.endswith(".pth") or feature_extractor.endswith(".pt") or os.path.exists(feature_extractor):
+            import timm
+            # Khởi tạo model small tương ứng với checkpoint
+            extractor_model = timm.create_model("mobilenetv4_conv_small", pretrained=False, num_classes=len(class_names), in_chans=3)
+            ckpt = torch.load(feature_extractor, map_location="cpu", weights_only=False)
+            extractor_model.load_state_dict(ckpt["model_state_dict"])
+            extractor_model.reset_classifier(0)  # Bỏ lớp linear cuối, chỉ lấy vector đặc trưng pre_logits
+            extractor = extractor_model.to(device)
+            freeze(extractor)
+            print(f"[build_scorer] Đã nạp Feature Extractor từ checkpoint finetuned: {feature_extractor}")
+        # NẾU LÀ MODEL TỪ TIMM (ImageNet)
+        elif feature_extractor.startswith("timm:"):
+            import timm
+            extractor_name = feature_extractor[len("timm:"):]
+            extractor = timm.create_model(extractor_name, pretrained=True, num_classes=0)
+            extractor.to(device)
+            freeze(extractor)
+        else:
+            raise ValueError(f"--feature_extractor không hợp lệ: {feature_extractor}")
+
 
     scorer = Scorer(classifier, extractor, image_size=image_size).to(device)
     freeze(scorer)
