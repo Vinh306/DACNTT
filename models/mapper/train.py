@@ -1,25 +1,3 @@
-"""
-Huấn luyện mạng mapper F (CounterfactualMapper) sinh nhiều giả thuyết ảnh phản thực.
-
-Luồng xử lý mỗi bước:
-    w (B,14,512)  ── G ──> x_rec = G(w)                      (ảnh gốc "x" dùng cho L_sim)
-    x_rec ── classifier ──> lớp hiện tại; chọn lớp đích k != lớp hiện tại
-    delta = F(w, k)                                          (B, M, 14, 512)
-    w_hat = w + delta_scale * delta                          (B, M, 14, 512)
-    x_hat = G(w_hat)                                         (B*M ảnh phản thực)
-    (logits, phi) = classifier/phi (x_hat)
-    loss = lambda_t * L_target + lambda_s * L_sim + lambda_d * L_div
-Chỉ tham số của F được cập nhật. E, G, classifier, phi đều bị đóng băng.
-
-Dữ liệu: ảnh trong <data_dir>/train và <data_dir>/test (cấu trúc giống notebook train
-classifier, thư mục con theo nhãn). Ảnh được đảo sang W+ bằng ReStyle-e4e MỘT lần rồi
-lưu cache, các lần chạy sau dùng lại.
-
-Ví dụ:
-    python train.py --data_dir /kaggle/working/datasets/ham10000_skin \\
-        --restyle_dir /kaggle/working/restyle-encoder --d_star 5.0 --hf_repo user/ten-repo
-"""
-
 import argparse
 import json
 import os
@@ -37,7 +15,7 @@ def build_parser():
         formatter_class=HelpFormatter,
     )
 
-    # --- dữ liệu và đầu ra ---
+    # dữ liệu và đầu ra
     group = parser.add_argument_group("Dữ liệu và đầu ra")
     group.add_argument("--data_dir", type=str, required=True,
                        help="Thư mục gốc chứa train/ và test/ (mỗi thư mục có thư mục con theo nhãn).")
@@ -49,22 +27,22 @@ def build_parser():
     group.add_argument("--recompute_latents", action="store_true",
                        help="Bỏ qua cache, đảo lại toàn bộ ảnh sang W+.")
     group.add_argument("--max_train_images", type=int, default=None,
-                       help="Chỉ dùng N ảnh train đầu tiên (để thử overfit nhanh, ví dụ 32).")
+                       help="Chỉ dùng N ảnh train đầu tiên.")
     group.add_argument("--max_test_images", type=int, default=None, help="Chỉ dùng N ảnh test đầu tiên.")
     group.add_argument("--encode_batch_size", type=int, default=8, help="Batch size khi đảo ảnh sang W+.")
 
-    # --- model đã huấn luyện sẵn ---
-    group = parser.add_argument_group("Encoder + StyleGAN2 (ReStyle-e4e)")
+    # model đã huấn luyện sẵn
+    group = parser.add_argument_group("Encoder + StyleGAN2")
     group.add_argument("--restyle_dir", type=str, required=True,
-                       help="Đường dẫn repo restyle-encoder đã clone (để import models.e4e).")
+                       help="Đường dẫn repo restyle-encoder đã clone.")
     group.add_argument("--restyle_ckpt", type=str, default=None,
-                       help="Checkpoint ReStyle cục bộ (best_model.pt). Nếu bỏ trống sẽ tải từ Hugging Face.")
-    group.add_argument("--restyle_hf_repo", type=str, default="dacntt-kltn/restyle-e4e-skin-lesion-ham10000",
-                       help="Repo Hugging Face chứa checkpoint ReStyle-e4e.")
+                       help="Checkpoint ReStyle cục bộ. Nếu bỏ trống sẽ tải từ Hugging Face.")
+    group.add_argument("--restyle_hf_repo", type=str, default="dacntt-kltn/restyle-psp-skin-lesion-ham10000",
+                       help="Repo Hugging Face chứa checkpoint ReStyle-psp.")
     group.add_argument("--restyle_hf_file", type=str, default=None,
                        help="Đường dẫn file trong repo. Bỏ trống = tự chọn best_model.pt mới nhất.")
     group.add_argument("--no_patch_ops", action="store_true",
-                       help="Không vá op CUDA của StyleGAN2 trong repo ReStyle (mặc định là có vá).")
+                       help="Không vá op CUDA của StyleGAN2 trong repo ReStyle.")
 
     group = parser.add_argument_group("Classifier hộp đen và bộ trích đặc trưng phi")
     group.add_argument("--classifier_ckpt", type=str, default=None,
@@ -79,7 +57,7 @@ def build_parser():
                             "'timm:<tên>' = model timm pretrained, ví dụ timm:mobilenetv4_conv_small.")
     group.add_argument("--image_size", type=int, default=256, help="Kích thước ảnh đưa vào classifier/phi.")
 
-    # --- mapper ---
+    # mapper
     group = parser.add_argument_group("Mapper F")
     group.add_argument("--num_hypotheses", type=int, default=3, help="Số giả thuyết M cho mỗi ảnh.")
     group.add_argument("--noise_dim", type=int, default=64, help="Số chiều của nhiễu epsilon.")
@@ -92,7 +70,7 @@ def build_parser():
     group.add_argument("--no_zero_init", action="store_true", help="Không khởi tạo lớp ra bằng 0.")
     group.add_argument("--delta_scale", type=float, default=0.1, help="Hệ số nhân delta: w_hat = w + scale*delta.")
 
-    # --- loss ---
+    # loss
     group = parser.add_argument_group("Loss")
     group.add_argument("--d_star", type=float, required=True,
                        help="Ngưỡng d* của L_sim, tính trong không gian phi. Chọn bằng estimate_d.py "
@@ -106,7 +84,7 @@ def build_parser():
     group.add_argument("--target_min_confidence", type=float, default=0.0,
                        help="Nếu > 0: ngừng đẩy L_target khi f_k đạt ngưỡng này (ví dụ 0.9). 0 = đúng công thức gốc.")
 
-    # --- tối ưu ---
+    # tối ưu 
     group = parser.add_argument_group("Tối ưu")
     group.add_argument("--lr", type=float, default=1e-4)
     group.add_argument("--weight_decay", type=float, default=0.0)
@@ -119,7 +97,7 @@ def build_parser():
     group.add_argument("--seed", type=int, default=0)
     group.add_argument("--device", type=str, default="cuda")
 
-    # --- log / lưu ---
+    # log / lưu
     group = parser.add_argument_group("Log và checkpoint")
     group.add_argument("--log_interval", type=int, default=50)
     group.add_argument("--val_interval", type=int, default=500)
@@ -130,7 +108,7 @@ def build_parser():
     group.add_argument("--resume_from_hub", action="store_true",
                        help="Train tiếp từ latest.pt của cùng --name trên --hf_repo.")
 
-    # --- Hugging Face ---
+    # Hugging Face
     group = parser.add_argument_group("Đẩy lên Hugging Face")
     group.add_argument("--hf_repo", type=str, default=None,
                        help="Repo đích để đẩy checkpoint. Bỏ trống = không đẩy.")
@@ -162,7 +140,6 @@ def format_logs(logs):
 
 # Chương trình chính
 def run(args):
-    # Import nặng đặt ở đây để `--help` chạy nhanh và không cần cài đủ thư viện.
     import torch
     import torchvision
     from torch.utils.data import DataLoader, TensorDataset
@@ -193,7 +170,7 @@ def run(args):
     #  1. nạp E, G, classifier 
     restyle_ckpt = U.resolve_checkpoint(
         args.restyle_ckpt, args.restyle_hf_repo, args.restyle_hf_file,
-        suffix="best_model.pt", token=hf_token, what="ReStyle-e4e",
+        suffix="best_model.pt", token=hf_token, what="ReStyle-psp",
     )
     classifier_ckpt = U.resolve_checkpoint(
         args.classifier_ckpt, args.classifier_hf_repo, args.classifier_hf_file,
@@ -205,7 +182,7 @@ def run(args):
         classifier_ckpt, args.classifier_name, args.feature_extractor, args.image_size, device
     )
     num_classes = len(class_names)
-    print(f"Các lớp của classifier (chỉ số -> tên): {dict(enumerate(class_names))}")
+    print(f"Các lớp của classifier: {dict(enumerate(class_names))}")
     print(f"Bộ trích đặc trưng phi: {args.feature_extractor}")
 
     # 2. latent W+ của ảnh train/test 
@@ -402,7 +379,6 @@ def run(args):
             save_checkpoint("latest.pt")
 
     save_checkpoint("latest.pt")
-    # Đẩy thêm log, ảnh mẫu, opt.json (checkpoint đã được đẩy riêng, bỏ qua cache latent vì nặng)
     uploader.upload_folder(exp_dir, args.name, ignore_patterns=["latents/*", "checkpoints/*"])
     print("Huấn luyện xong.")
 

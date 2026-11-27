@@ -1,20 +1,11 @@
-"""
-Khai báo tham số dòng lệnh cho train.py và estimate_d.py.
-
-File này chỉ dùng argparse (không import torch) nên `--help` chạy tức thì.
-Các tham số dùng chung (model ReStyle, classifier, bộ trích đặc trưng phi, seed, thiết bị)
-được khai báo một lần trong add_shared_args() để hai script luôn khớp nhau.
-Lưu ý: tránh đặt tên file là options.py vì repo ReStyle có package `options`.
-"""
-
 import argparse
 
 
 class HelpFormatter(argparse.ArgumentDefaultsHelpFormatter, argparse.RawDescriptionHelpFormatter):
-    """Hiển thị giá trị mặc định trong --help và giữ nguyên xuống dòng của phần mô tả."""
+    pass
 
 
-# Các luật chọn d* mà estimate_d.py hỗ trợ (tên khóa trong phần gợi ý)
+# Các luật chọn d* mà estimate_d.py hỗ trợ
 D_STAR_RULES = (
     "mean",
     "mean_minus_1std",
@@ -26,14 +17,14 @@ D_STAR_RULES = (
 
 
 def add_shared_args(parser):
-    """Các tham số dùng chung cho train.py và estimate_d.py."""
-    group = parser.add_argument_group("Encoder + StyleGAN2 (ReStyle-e4e)")
+    # Các tham số dùng chung cho train.py và estimate_d.py.
+    group = parser.add_argument_group("Encoder + StyleGAN2")
     group.add_argument("--restyle_dir", type=str, required=True,
-                       help="Đường dẫn repo restyle-encoder đã clone (để import models.e4e).")
+                       help="Đường dẫn repo restyle-encoder đã clone.")
     group.add_argument("--restyle_ckpt", type=str, default=None,
                        help="Checkpoint ReStyle cục bộ (best_model.pt). Bỏ trống = tải từ Hugging Face.")
-    group.add_argument("--restyle_hf_repo", type=str, default="dacntt-kltn/restyle-e4e-skin-lesion-ham10000",
-                       help="Repo Hugging Face chứa checkpoint ReStyle-e4e.")
+    group.add_argument("--restyle_hf_repo", type=str, default="dacntt-kltn/restyle-psp-skin-lesion-ham10000",
+                       help="Repo Hugging Face chứa checkpoint ReStyle-psp.")
     group.add_argument("--restyle_hf_file", type=str, default=None,
                        help="Đường dẫn file trong repo. Bỏ trống = tự chọn best_model.pt mới nhất.")
     group.add_argument("--no_patch_ops", action="store_true",
@@ -205,7 +196,7 @@ def build_eval_parser(description=None):
     group.add_argument("--eval_split", type=str, default="test",
                        help="Tập ảnh gốc dùng để tạo phản thực.")
     group.add_argument("--ref_split", type=str, default="train",
-                       help="Tập ảnh THẬT dùng làm tham chiếu cho FID và Rarity Score.")
+                       help="Tập ảnh THẬT dùng làm tham chiếu cho FID.")
     group.add_argument("--max_images", type=int, default=None, help="Chỉ đánh giá N ảnh gốc đầu tiên.")
     group.add_argument("--ref_max_images", type=int, default=None, help="Chỉ dùng N ảnh tham chiếu đầu tiên.")
     group.add_argument("--latents_dir", type=str, default=None,
@@ -217,14 +208,8 @@ def build_eval_parser(description=None):
     group.add_argument("--out_dir", type=str, default="./eval_results")
     group.add_argument("--out_json", type=str, default="eval_metrics.json",
                        help="Tên file JSON lưu kết quả (nằm trong --out_dir).")
-
     group = parser.add_argument_group("Tham số của các chỉ số")
-    # group.add_argument("--cv_tau", type=float, default=0.8,
-    #                    help="Ngưỡng tau của Counterfactual Validity (theo tài liệu: 0.8).")
-    # group.add_argument("--cv_norm", type=str, default="l2", choices=["l2", "l1"],
-    #                    help="Chuẩn dùng cho ||f(x) - f(x_c)|| trên vector xác suất của classifier.")
-    group.add_argument("--rarity_k", type=int, default=5,
-                       help="Số láng giềng gần nhất k của Rarity Score (tài liệu không nêu giá trị).")
+
 
     add_shared_args(parser)
     add_mapper_checkpoint_args(parser)

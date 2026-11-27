@@ -1,29 +1,9 @@
-"""
-Các hàm dùng chung cho train.py và estimate_d.py.
-
-Nội dung:
-    1. Vá op CUDA của StyleGAN2 trong repo ReStyle (giống notebook ReStyle-e4e của bạn).
-    2. Nạp ReStyle-e4e từ checkpoint: checkpoint này chứa CẢ encoder lẫn decoder
-       (StyleGAN2 định dạng rosinality), nên một file là đủ cho cả E và G.
-    3. Đảo ảnh -> latent W+ (B, 14, 512) bằng vòng lặp residual 5 bước của ReStyle.
-    4. Nạp classifier MobileNetV4 (timm) và bộ trích đặc trưng phi.
-    5. Tải model từ Hugging Face Hub và đẩy kết quả huấn luyện lên Hub.
-
-Lưu ý: đặt tên file là mapper_utils.py (không phải utils.py) để không trùng với
-package `utils` của repo ReStyle khi cả hai cùng nằm trên sys.path.
-"""
-
 import os
-
-# PyTorch >= 2.6 mặc định torch.load(weights_only=True) và không đọc được checkpoint
-# ReStyle. Biến môi trường này ép weights_only=False cho các lệnh torch.load trong repo ReStyle
-# (giống ENV_PREFIX trong notebook ReStyle của bạn). Checkpoint do chính bạn tạo nên đáng tin.
 os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 
 import random
 import sys
 from argparse import Namespace
-
 import numpy as np
 import torch
 import torch.nn as nn
@@ -162,15 +142,8 @@ def add_restyle_to_path(restyle_dir):
     return restyle_dir
 
 
-# Nạp ReStyle-e4e: encoder E và decoder G (StyleGAN2) từ MỘT checkpoint
+# Nạp ReStyle-psp từ một checkpoint
 def load_restyle(restyle_dir, checkpoint_path, device, patch_ops=True):
-    """
-    Trả về (net, opts):
-        net.encoder : encoder ReStyle-e4e (đầu vào 6 kênh)
-        net.decoder : StyleGAN2 (rosinality), nhận W+ (B, 14, 512)
-        net.latent_avg : (14, 512)
-        net.face_pool  : AdaptiveAvgPool2d((256, 256))
-    """
     restyle_dir = add_restyle_to_path(restyle_dir)
     if patch_ops:
         patch_restyle_ops(restyle_dir)
@@ -207,7 +180,7 @@ def decode(decoder, w_plus):
     return images
 
 
-# Đảo ảnh -> latent W+ bằng ReStyle
+# Đảo ảnh ra latent W+ bằng ReStyle
 class ImagePathDataset(Dataset):
     """Đọc ảnh, resize 256, chuẩn hóa về [-1, 1]"""
     def __init__(self, paths, size=256):
@@ -242,11 +215,6 @@ def get_average_image(net, device):
 # Vòng lặp inversion của ReStyle
 @torch.no_grad()
 def invert_batch(net, inputs, avg_image, n_iters):
-    """
-        bước 0: đầu vào encoder = [ảnh, ảnh trung bình]  (6 kênh)
-        bước t: đầu vào encoder = [ảnh, ảnh tái tạo của bước t-1]
-        Trả về latent cuối cùng (B, 14, 512).
-    """
     y_hat, latent = None, None
     for iteration in range(n_iters):
         if iteration == 0:
@@ -288,13 +256,6 @@ def extract_latents(net, opts, image_paths, device, batch_size=8, num_workers=2)
 
 # Classifier hộp đen (MobileNetV4, timm) và bộ trích đặc trưng phi
 class Scorer(nn.Module):
-    """
-    Đầu vào: ảnh từ StyleGAN2 trong khoảng [-1, 1], shape (N, 3, H, W)
-    Đầu ra: (logits, phi)
-        logits: (N, C)  đầu ra của classifier
-        phi: (N, D)  vector đặc trưng
-    """
-
     def __init__(self, classifier, extractor=None, image_size=256):
         super().__init__()
         self.classifier = classifier
@@ -365,7 +326,6 @@ def build_scorer(classifier_checkpoint, classifier_name, feature_extractor, imag
         else:
             raise ValueError(f"--feature_extractor không hợp lệ: {feature_extractor}")
 
-
     scorer = Scorer(classifier, extractor, image_size=image_size).to(device)
     freeze(scorer)
     return scorer, class_names
@@ -373,13 +333,6 @@ def build_scorer(classifier_checkpoint, classifier_name, feature_extractor, imag
 
 # Hugging Face Hub
 def resolve_checkpoint(local_path, repo_id, filename, suffix, token=None, what="checkpoint"):
-    """
-    Trả về đường dẫn file cục bộ của checkpoint.
-        - Có local_path        -> dùng luôn.
-        - Có filename          -> tải đúng file đó từ repo_id.
-        - Không có filename    -> tìm trong repo các file kết thúc bằng `suffix`,
-                                  lấy file cuối theo thứ tự chữ cái.
-    """
     if local_path:
         if not os.path.exists(local_path):
             raise FileNotFoundError(f"Không thấy {what}: {local_path}")
@@ -397,8 +350,6 @@ def resolve_checkpoint(local_path, repo_id, filename, suffix, token=None, what="
 
 
 class HubUploader:
-    """Đẩy checkpoint/log lên Hugging Face Hub. Nếu repo_id là None thì mọi lệnh là no-op."""
-
     def __init__(self, repo_id, token=None, path_in_repo="mapper-training-runs"):
         self.repo_id = repo_id
         self.path_in_repo = path_in_repo
@@ -440,23 +391,13 @@ class HubUploader:
             print(f"[hub] Lỗi khi upload thư mục {local_dir}: {error}")
 
 
-# ----------------------------------------------------------------------------
-# 6. Dùng cho infer_mapper.py và evaluate_mapper.py
-# ----------------------------------------------------------------------------
+# Dùng cho infer_mapper.py và evaluate_mapper.py
 def make_restyle_id(args):
-    """Chuỗi nhận diện checkpoint ReStyle, dùng để kiểm tra cache latent còn hợp lệ không.
-    Phải giống cách train.py tạo ra (restyle_id) thì mới dùng chung được cache."""
     return args.restyle_ckpt or f"{args.restyle_hf_repo}/{args.restyle_hf_file or 'best_model.pt(auto)'}"
 
 
 def get_or_extract_latents(net, opts, split_dir, cache_path, restyle_id, device,
                            limit=None, batch_size=8, num_workers=2, recompute=False):
-    """
-    Trả về (latents (N, 14, 512), paths) của các ảnh trong split_dir, theo thứ tự list_images().
-
-    Dùng cache nếu có và còn hợp lệ (cùng checkpoint ReStyle, cùng số ảnh), nếu không thì đảo
-    ảnh bằng ReStyle. Chỉ ghi cache khi đảo đủ cả split (không dùng --max_images).
-    """
     paths = list_images(split_dir)
     if not paths:
         raise FileNotFoundError(f"Không có ảnh nào trong {split_dir}")
@@ -479,12 +420,6 @@ def get_or_extract_latents(net, opts, split_dir, cache_path, restyle_id, device,
 
 
 def load_mapper(checkpoint_path, device, num_layers, num_hypotheses=None, delta_scale=None):
-    """
-    Dựng lại CounterfactualMapper từ checkpoint do train.py lưu (đọc cấu hình trong ckpt['opts']).
-
-    Trả về: (mapper, class_names, delta_scale, train_opts)
-    Mapper không có tham số phụ thuộc số giả thuyết M, nên có thể đổi M lúc suy luận.
-    """
     from mapper import CounterfactualMapper
 
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)

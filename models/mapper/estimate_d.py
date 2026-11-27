@@ -1,21 +1,3 @@
-"""
-Chọn d* cho L_sim, dựa theo notebook "stylegan2_W_statistics".
-
-Notebook gốc: lấy N vector w từ không gian W (mapping network của StyleGAN2), tính
-    ||w||, ||w - w_mean||, ||w_i - w_j||  rồi gợi ý d = mean, mean - 1*std, mean - 2*std.
-
-Điểm cần lưu ý: trong L_sim, d* là bán kính trong không gian ĐẶC TRƯNG phi
-(||phi(G(w_i)) - phi(x)||), không phải trong không gian W. Vì vậy script này làm cả hai:
-    1. Thống kê trong W (đúng như notebook, để đối chiếu).
-    2. Thống kê trong phi: sinh ảnh từ các w đó, trích phi, rồi tính cùng các đại lượng
-       cộng thêm khoảng cách tới ảnh gần nhất. Đây mới là phần dùng để chọn --d_star.
-
-Phải dùng CÙNG --feature_extractor với lúc train, vì thang đo của phi phụ thuộc vào mạng.
-
-Ví dụ:
-    python estimate_d.py --restyle_dir /kaggle/working/restyle-encoder --n_samples 3000
-"""
-
 import argparse
 import json
 import os
@@ -29,39 +11,38 @@ def build_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=HelpFormatter)
 
     parser.add_argument("--restyle_dir", type=str, required=True, help="Thư mục repo restyle-encoder đã clone.")
-    parser.add_argument("--restyle_ckpt", type=str, default=None, help="Checkpoint ReStyle cục bộ.")
-    parser.add_argument("--restyle_hf_repo", type=str, default="dacntt-kltn/restyle-e4e-skin-lesion-ham10000")
+    parser.add_argument("--restyle_ckpt", type=str, default=None, help="Checkpoint ReStyle")
+    parser.add_argument("--restyle_hf_repo", type=str, default="dacntt-kltn/restyle-psp-skin-lesion-ham10000")
     parser.add_argument("--restyle_hf_file", type=str, default=None)
     parser.add_argument("--no_patch_ops", action="store_true")
 
     parser.add_argument("--classifier_ckpt", type=str, default=None)
     parser.add_argument("--classifier_hf_repo", type=str, default="dacntt-kltn/mobilenetv4-ham10000")
     parser.add_argument("--classifier_hf_file", type=str,
-                        default="checkpoints/mobilenetv4_small_skin_lesion_finetune_2/best.pth")
-    parser.add_argument("--classifier_name", type=str, default="mobilenetv4_conv_small")
+                        default="checkpoints/mobilenetv4_skin_lesion_2/best.pth")
+    parser.add_argument("--classifier_name", type=str, default="mobilenetv4_conv_large")
     parser.add_argument("--feature_extractor", type=str, default="classifier",
-                        help="Phải trùng với train.py: 'classifier' hoặc 'timm:<tên model>'.")
+                        help="Dùng classifier hoặc 'timm:<tên model>'.")
     parser.add_argument("--image_size", type=int, default=256)
 
     parser.add_argument("--source", type=str, default="prior", choices=["prior", "latents"],
-                        help="prior: lấy mẫu z -> w bằng mapping network của StyleGAN2 (như notebook). "
+                        help="prior: lấy mẫu ngẫu nhiên bằng mapping network của StyleGAN2. "
                              "latents: dùng W+ của ảnh thật đã đảo (cần --latents_path).")
     parser.add_argument("--latents_path", type=str, default=None,
                         help="File train_latents.pt do train.py tạo (dùng khi --source latents).")
     parser.add_argument("--n_samples", type=int, default=3000,
-                        help="Số mẫu. Ma trận khoảng cách N x N nên đừng đặt quá lớn (vài nghìn là đủ).")
+                        help="Số lượng lấy mẫu.")
     parser.add_argument("--batch_size", type=int, default=16, help="Batch size khi sinh ảnh.")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", type=str, default="cuda")
     parser.add_argument("--hf_token", type=str, default=None)
 
-    parser.add_argument("--out_json", type=str, default="d_stats.json", help="File JSON lưu thống kê và gợi ý.")
+    parser.add_argument("--out_json", type=str, default="d_stats.json", help="File JSON lưu thống kê.")
     parser.add_argument("--hist_path", type=str, default="d_stats_hist.png", help="Ảnh biểu đồ phân phối.")
     return parser
 
 
 def summarize(tensor):
-    """Thống kê một vector 1 chiều: mean, std, min, các phân vị, median, max."""
     import torch
     values = torch.sort(tensor.flatten().float()).values
     n = len(values)
@@ -82,20 +63,12 @@ def summarize(tensor):
 
 
 def distance_statistics(vectors):
-    """
-    vectors: (N, D) trên CPU.
-    Trả về dict các vector khoảng cách (giữ lại để vẽ biểu đồ):
-        norm        ||v||
-        to_mean     ||v - v_mean||
-        pair        ||v_i - v_j|| với mọi cặp i < j
-        nearest     khoảng cách từ mỗi v_i tới điểm gần nhất khác nó
-    """
     import torch
 
     n = vectors.shape[0]
     mean_vector = vectors.mean(dim=0)
 
-    distance_matrix = torch.cdist(vectors, vectors)                    # (N, N)
+    distance_matrix = torch.cdist(vectors, vectors)               
     upper = torch.triu_indices(n, n, offset=1)
     pair = distance_matrix[upper[0], upper[1]]
 
@@ -112,7 +85,7 @@ def distance_statistics(vectors):
 
 
 def make_suggestions(pair_stats, nearest_stats):
-    """Các giá trị d ứng viên. Ba giá trị đầu đúng như notebook (mean, mean-1std, mean-2std)."""
+    # Các giá trị d ứng viên (mean, mean-1std, mean-2std)
     mean, std = pair_stats["mean"], pair_stats["std"]
     return {
         "mean": mean,
@@ -144,7 +117,7 @@ def run(args):
 
     restyle_ckpt = U.resolve_checkpoint(
         args.restyle_ckpt, args.restyle_hf_repo, args.restyle_hf_file,
-        suffix="best_model.pt", token=hf_token, what="ReStyle-e4e",
+        suffix="best_model.pt", token=hf_token, what="ReStyle-psp",
     )
     classifier_ckpt = U.resolve_checkpoint(
         args.classifier_ckpt, args.classifier_hf_repo, args.classifier_hf_file,
@@ -156,11 +129,10 @@ def run(args):
         classifier_ckpt, args.classifier_name, args.feature_extractor, args.image_size, device
     )
 
-    # ---------------- 1. lấy N latent ----------------
+    # 1. lấy N latent
     n = args.n_samples
     with torch.no_grad():
         if args.source == "prior":
-            # Giống notebook: z ~ N(0, I) -> w = mapping(z), không truncation (psi = 1).
             w_list = []
             for start in range(0, n, args.batch_size):
                 batch = min(args.batch_size, n - start)
@@ -180,7 +152,7 @@ def run(args):
             w_vectors = w_for_images.flatten(1).cpu()                 # W+ trải phẳng (N, 14*512)
             w_space_name = "W+ trải phẳng (14*512 chiều)"
 
-        # ---------------- 2. sinh ảnh, trích phi ----------------
+        # 2. sinh ảnh, trích phi
         phi_list, predicted_classes = [], []
         for start in range(0, n, args.batch_size):
             batch_w = w_for_images[start:start + args.batch_size].to(device)
@@ -196,7 +168,7 @@ def run(args):
         count = int((predicted_classes == index).sum())
         print(f"  {name:<8}: {count} ({100.0 * count / n:.1f}%)")
 
-    # ---------------- 3. thống kê ----------------
+    # 3. thống kê
     w_distances = distance_statistics(w_vectors)
     phi_distances = distance_statistics(phi_vectors)
 
@@ -227,16 +199,7 @@ def run(args):
     print(f"\nGợi ý cho --div_margin (bình phương khoảng cách giữa các giả thuyết): "
           f"thử khoảng {(0.25 * pair_mean) ** 2:.4f} đến {pair_mean ** 2:.4f}")
 
-    print("""
-Cách đọc:
-  - Khoảng cách trung bình giữa hai ảnh bất kỳ (mean) là cỡ "khác hẳn ảnh khác". Đặt d* gần mức đó
-    thì L_sim gần như không giữ ảnh phản thực giống ảnh gốc. d* nên nhỏ hơn đáng kể.
-  - mean_minus_2std, pair_p05 và nearest_median là các mốc thấp để bắt đầu. Các mốc này chỉ là
-    heuristic. Hãy train thử 2-3 giá trị và chọn theo flip_rate (tỷ lệ lật nhãn) và ảnh mẫu trong
-    thư mục images/.
-  - d* quá nhỏ: ảnh gần như không đổi nên khó lật nhãn. d* quá lớn: ảnh có thể đổi sang người khác.""")
-
-    # ---------------- 4. lưu JSON và biểu đồ ----------------
+    # 4. lưu JSON và biểu đồ
     result = {
         "feature_extractor": args.feature_extractor,
         "source": args.source,

@@ -28,16 +28,8 @@ class FCBlock(nn.Module):
 
 
 
-# GroupMapper: MLP dùng cho MỘT nhóm lớp (coarse, medium hoặc fine)
+# GroupMapper: MLP dùng cho coarse, medium hoặc fine
 class GroupMapper(nn.Module):
-    """
-    Input:
-        w_group: (B, M, G, 512) vector style của G lớp trong nhóm, đã lặp M lần cho M giả thuyết
-        cond: (B, M, C) mã điều kiện của từng giả thuyết (lớp đích + nhiễu)
-    Output:
-        delta: (B, M, G, 512) phần dịch chuyển cho các lớp trong nhóm
-    """
- 
     def __init__(self, w_dim=512, cond_dim=128, hidden_dim=512, num_hidden_layers=3, zero_init_last_layer=True,):
         super().__init__()
  
@@ -64,18 +56,18 @@ class GroupMapper(nn.Module):
     def forward(self, w_group, cond):
         num_layers_in_group = w_group.shape[2]
  
-        # (1) Chuẩn hóa w
+        # Chuẩn hóa w
         w_normalized = self.pixel_norm(w_group)                      # (B, M, G, 512)
  
-        # (2) Lặp điều kiện sang từng lớp trong nhóm rồi nối với w
+        # Lặp điều kiện sang từng lớp trong nhóm rồi nối với w
         cond_expanded = cond.unsqueeze(2)                            # (B, M, 1, C)
         cond_expanded = cond_expanded.expand(-1, -1, num_layers_in_group, -1)  # (B, M, G, C)
         x = torch.cat([w_normalized, cond_expanded], dim=-1)         # (B, M, G, 512 + C)
  
-        # (3) Các khối ẩn
+        # Các khối ẩn
         x = self.hidden(x)                                           # (B, M, G, hidden)
  
-        # (4) Lớp ra
+        # Lớp ra
         delta = self.output_layer(x)                                 # (B, M, G, 512)
         return delta
 
@@ -83,15 +75,6 @@ class GroupMapper(nn.Module):
 
 
 class CounterfactualMapper(nn.Module):
-    """
-    Input:
-        w: (B, L, 512) latent W+ của ảnh gốc, tính sẵn bằng encoder E
-        target_class: (B,) lớp đích k_cf, số nguyên trong [0, num_classes)
-        noise: (B, M, noise_dim), tùy chọn. Nếu None thì tự lấy mẫu N(0, I).
-    Output:
-        t: (B, M, L, 512)  M giả thuyết dịch chuyển cho mỗi ảnh
-    """
- 
     def __init__(self, num_classes=3, num_layers=14, num_hypotheses=3, noise_dim=64, class_embedding_dim=64, hidden_dim=512,
                 num_hidden_layers=3, use_coarse=True, use_medium=True, use_fine=True, zero_init_last_layer=True):
         super().__init__()
@@ -136,11 +119,7 @@ class CounterfactualMapper(nn.Module):
             )
  
     def build_condition(self, target_class, noise):
-        """
-        Tạo mã điều kiện cho mỗi (ảnh, giả thuyết).
-        Kết quả: (B, M, class_embedding_dim + noise_dim)
-        """
-        # Embedding lớp đích: (B, class_embedding_dim) -> lặp M lần -> (B, M, class_embedding_dim)
+        # Embedding lớp đích
         class_vector = self.class_embedding(target_class)
         class_vector = class_vector.unsqueeze(1)
         class_vector = class_vector.expand(-1, self.num_hypotheses, -1)
@@ -197,47 +176,6 @@ class CounterfactualMapper(nn.Module):
 
 
 def apply_delta(w, delta, scale=0.1):
-    """
-    w     : (B, L, 512)
-    delta : (B, M, L, 512)
-    Trả về w_hat: (B, M, L, 512)
-    """
     w_expanded = w.unsqueeze(1)         # (B, 1, L, 512)
     w_hat = w_expanded + scale * delta  # (B, M, L, 512)
     return w_hat
-
-
-# Kiểm tra nhanh kích thước 
-# if __name__ == "__main__":
-#     batch_size = 4
-#     num_layers = 14
-#     num_classes = 3
-#     num_hypotheses = 8
- 
-#     mapper = CounterfactualMapper(
-#         num_classes=num_classes,
-#         num_layers=num_layers,
-#         num_hypotheses=num_hypotheses,
-#     )
- 
-#     w = torch.randn(batch_size, num_layers, 512)
-#     target_class = torch.tensor([0, 1, 2, 1])
- 
-#     delta = mapper(w, target_class)
-#     print("delta:", tuple(delta.shape))          # (4, 8, 14, 512)
- 
-#     # Lớp zero-init nên lúc đầu delta = 0
-#     print("max |delta| lúc khởi tạo:", delta.abs().max().item())
- 
-#     w_hat = apply_delta(w, delta, scale=0.1)
-#     print("w_hat:", tuple(w_hat.shape))          # (4, 8, 14, 512)
- 
-#     # Các lớp coarse (0-3) bị tắt nên delta luôn bằng 0
-#     print("delta coarse bằng 0:", bool((delta[:, :, 0:4, :] == 0).all()))
- 
-#     # Đưa vào generator: flatten chiều B và M
-#     w_hat_flat = w_hat.reshape(batch_size * num_hypotheses, num_layers, 512)
-#     print("đầu vào generator:", tuple(w_hat_flat.shape))   # (32, 14, 512)
- 
-#     num_params = sum(p.numel() for p in mapper.parameters())
-#     print("số tham số:", num_params)
