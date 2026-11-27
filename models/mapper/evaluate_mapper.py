@@ -85,7 +85,7 @@ def run(args):
             batch = batch.to(device)
             logits, phi = scorer(batch)
             probs.append(torch.softmax(logits, dim=-1).cpu())
-            # phis.append(phi.float().cpu())
+            phis.append(phi.float().cpu())
             incs.append(inception(to_01(batch)))
         return torch.cat(probs), torch.cat(phis), torch.cat(incs)
 
